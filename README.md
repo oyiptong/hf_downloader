@@ -3,6 +3,32 @@
 Download pinned Hugging Face files on Linux or macOS. Go 1.26 or newer
 is required to build. No wget, curl or system SQLite installation is needed.
 
+## Why not the `hf` CLI?
+
+The official `hf download` command is a good default: it pins revisions,
+resumes interrupted transfers and uses Xet chunk storage, which can be
+faster on fast links and when updating files you already have. Use
+hf_downloader when you need these instead:
+
+- **Your own checksums.** Each file must match a SHA-256 you pinned in
+  advance, not only what the server reports. A mismatch is refused and
+  never published.
+- **A download history.** Every attempt (started, resumed, completed,
+  failed, mismatch, verified) is recorded with timestamps, bytes and
+  hashes in an SQLite database next to the files.
+- **No token on disk.** A token is read from stdin for one run and sent
+  only to huggingface.co; it is never saved, logged or put in arguments.
+- **One static binary.** No Python, pip or Rust extension on the target
+  machine, which suits servers, VMs and containers built by provisioning
+  tools.
+- **Partial files are kept.** An interrupted download keeps its partial
+  file and resumes later; files the tool did not create are never touched.
+
+hf_downloader downloads through the plain `resolve` URLs, so it works
+with Xet-backed repositories but does not deduplicate chunks. If you
+frequently re-download updated revisions over a fast link, `hf` will
+likely be faster.
+
 ## Verified downloads
 
 ```sh
