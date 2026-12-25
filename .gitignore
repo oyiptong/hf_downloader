@@ -1,1 +1,5 @@
 .DS_Store
+/downloads.db*
+/hf_downloader
+/models.txt
+/dist/
