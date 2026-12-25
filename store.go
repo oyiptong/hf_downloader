@@ -38,30 +38,49 @@ type store struct {
 }
 
 func openStore(path string) (*store, error) {
+	return connect(path, "rwc", true)
+}
+
+func connect(path, mode string, exclusive bool) (*store, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(abs+".lock", unix.O_NOFOLLOW|os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
+	var lock *os.File
+	if exclusive {
+		lock, err = os.OpenFile(abs+".lock", unix.O_NOFOLLOW|os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			return nil, errors.Join(errors.New("cannot lock database"), lock.Close())
+		}
 	}
-	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return nil, errors.Join(errors.New("cannot lock database"), lock.Close())
-	}
-	u := url.URL{Scheme: "file", Path: abs}
+	u := url.URL{Scheme: "file", Path: abs, RawQuery: "mode=" + mode}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
-		return nil, errors.Join(err, lock.Close())
+		if lock != nil {
+			err = errors.Join(err, lock.Close())
+		}
+		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec(schema); err != nil {
-		return nil, errors.Join(err, db.Close(), lock.Close())
+	s := &store{db, lock}
+	if mode == "rwc" {
+		if _, err = db.Exec(schema); err != nil {
+			return nil, errors.Join(err, s.Close())
+		}
 	}
-	return &store{db, lock}, nil
+	return s, nil
 }
 
-func (s *store) Close() error { return errors.Join(s.DB.Close(), s.lock.Close()) }
+func (s *store) Close() error {
+	err := s.DB.Close()
+	if s.lock != nil {
+		err = errors.Join(err, s.lock.Close())
+	}
+	return err
+}
 
 type event struct {
 	id       int64

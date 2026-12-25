@@ -204,6 +204,17 @@ func TestLockAndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := cli{in: bytes.NewReader(data), out: &bytes.Buffer{}, diag: &bytes.Buffer{}, transport: f.app.transport}
+	other := &fixture{t: t, db: filepath.Join(t.TempDir(), "other.db")}
+	db, err := openStore(other.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.next(f.spec.Artifacts[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	go func() { done <- app.run(ctx, []string{"fetch", "--db", f.db}) }()
 	select {
 	case <-started:
@@ -211,6 +222,8 @@ func TestLockAndCancel(t *testing.T) {
 		t.Fatalf("early exit %d", code)
 	}
 	f.run(t.Context(), 1, "fetch")
+	f.command(1, "purge-partials", "--yes")
+	other.command(1, "purge-partials", "--yes")
 	cancel()
 	if code := <-done; code != 1 {
 		t.Fatal(code)

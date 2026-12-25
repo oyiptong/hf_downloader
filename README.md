@@ -98,7 +98,51 @@ for the downloader: an existing single-link regular file owned by the running
 user at that exact name is treated as resumable state. Do not place unrelated
 files there, edit the directory during a transfer, or alias the database and
 artifact paths. Use one database per volume. `<db>.lock` excludes concurrent
-commands; the persistent lock file is harmless after exit.
+writers and purge previews; the persistent lock file is harmless after exit.
+
+## Inventory and partial cleanup
+
+```sh
+hf_downloader inventory --db /models/.hf_downloader.db
+hf_downloader inventory --db /models/.hf_downloader.db --root /models --json
+hf_downloader purge-partials --db /models/.hf_downloader.db --older-than 168h --model example
+hf_downloader purge-partials --db /models/.hf_downloader.db --older-than 168h --model example --yes --json
+```
+
+Both commands expect an existing fetch database. Output is a table by
+default or one JSON object per line with `--json`. `path` names the file
+being reported; `target_path` is the intended final destination.
+
+`inventory` opens SQLite read-only without taking the fetch lock. It lists
+each artifact, then recursively scans known target directories and the
+optional additional `--root` for unclaimed files. Overlapping scans do not
+duplicate paths. This is a snapshot, not a checksum verification:
+
+- `complete`: a prior `completed` or `verified` event and a regular
+  destination matching the recorded size. `completed_at` is the latest
+  successful check or publication. The SHA-256, revision and repo are pins.
+- `partial`: a reserved `.partial-<sha256>` in the target directory,
+  even for a nested filename. `bytes_present` is its current length, `size`
+  the expected total when known, and `age_seconds` time since modification.
+  `attempt`, `outcome` and `attempt_time` describe the last fetch event.
+- `missing`: neither a confirmed destination nor a usable partial.
+- `leftover`: an unclaimed file, including `.download.*`, legacy partials,
+  unknown hashes and unverified destinations. Never a purge candidate.
+
+`purge-partials` **only previews** (`would-purge`, with byte counts) unless
+you supply `--yes`. Combine an exact `--model` ID with `--older-than` (Go
+duration, e.g. `24h` or `30m`); omitted filters match all eligible files.
+It does not scan for candidates or accept `--root`. It skips existing
+destinations and protects shared partials if any owner is excluded.
+Use canonical target directories without symlinks.
+
+Purge takes the same nonblocking DB lock as fetch. Before deletion it
+also locks the partial, checks that it is still the same single-link
+regular file owned by the current user, and unlinks relative to the
+target directory. A busy lock fails the command. Each deletion records
+`purged` with the removed `bytes_present` on the existing attempt, not a
+new fetch. A batch may stop after earlier deletions. As with fetch, use
+trusted directories and leave reserved names exclusively to this tool.
 
 ## Provenance and old queues
 

@@ -45,6 +45,7 @@ func (c cli) run(ctx context.Context, args []string) int {
 	code := 2
 	var spec specification
 	var old legacy
+	var maintenance maintenanceOptions
 	run := func(cmd *cobra.Command, args []string) (err error) {
 		if path == "" {
 			return errors.New("missing database path")
@@ -55,8 +56,23 @@ func (c cli) run(ctx context.Context, args []string) int {
 				return err
 			}
 		}
+		if maintenance.age < 0 || (cmd.Flags().Changed("model") && maintenance.model == "") {
+			return errors.New("provide a nonnegative age and nonempty model filter")
+		}
 		code = 1
-		db, err := openStore(path)
+		var db *store
+		switch cmd.Name() {
+		case "inventory":
+			db, err = connect(path, "ro", false)
+		case "purge-partials":
+			mode := "ro"
+			if maintenance.yes {
+				mode = "rw"
+			}
+			db, err = connect(path, mode, true)
+		default:
+			db, err = openStore(path)
+		}
 		if err != nil {
 			return err
 		}
@@ -66,6 +82,8 @@ func (c cli) run(ctx context.Context, args []string) int {
 			return c.fetch(ctx, db, spec)
 		case "history":
 			return db.history(c.out)
+		case "inventory", "purge-partials":
+			return maintenance.run(cmd, db)
 		case "load":
 			return old.load(db, args)
 		case "list":
@@ -80,6 +98,7 @@ func (c cli) run(ctx context.Context, args []string) int {
 	history := &cobra.Command{Use: "history", Short: "Show latest verified-engine events as JSON lines", Args: cobra.NoArgs, RunE: run}
 	root.AddCommand(fetch, history)
 	old.commands(root, run)
+	maintenance.commands(root, run)
 	if err := root.ExecuteContext(ctx); err != nil {
 		if spec.Token != "" {
 			fmt.Fprintln(c.diag, "fetch failed")
